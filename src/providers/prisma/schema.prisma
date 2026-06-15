@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client"  
+  output = "./generated/prisma-client"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id               String         @id @default(uuid())
+  email            String         @unique
+  password         String?        // null for OAuth-only users
+  name             String
+  avatarUrl        String?
+  isEmailVerified  Boolean        @default(false)
+  provider         AuthProvider   @default(LOCAL)
+  googleId         String?        @unique
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  role             Role            @default(USER)
+  refreshTokens    RefreshToken[]
+}
+
+model RefreshToken {
+  id          String    @id @default(cuid())
+  token       String    @unique
+  userId      String
+  deviceId    String    // fingerprint or device identifier
+  deviceName  String?   // e.g. "Chrome on macOS"
+  ipAddress   String?
+  userAgent   String?
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+}
+
+enum Role {
+  USER
+  ADMIN
+}
