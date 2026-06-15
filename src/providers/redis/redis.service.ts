@@ -33,7 +33,6 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  // ─── Generic ────────────────────────────────────────────
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
     await this.execute(() => (ttlSeconds ? this.redis.setex(key, ttlSeconds, value) : this.redis.set(key, value)));
   }
@@ -62,8 +61,24 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return `auth:refresh:${userId}:${deviceId}`;
   }
 
+  private refreshIndexKey(userId: string): string {
+    return `auth:refresh-idx:${userId}`;
+  }
+
   async setRefreshToken(userId: string, deviceId: string, token: string, ttlSeconds: number): Promise<void> {
-    await this.set(this.refreshKey(userId, deviceId), token, ttlSeconds);
+    const key = this.refreshKey(userId, deviceId);
+    const indexKey = this.refreshIndexKey(userId);
+
+    await this.execute(async () => {
+      const pipeline = this.redis.pipeline();
+
+      pipeline.setex(key, ttlSeconds, token);
+
+      pipeline.sadd(indexKey, deviceId);
+
+      pipeline.expire(indexKey, ttlSeconds + 86400);
+      await pipeline.exec();
+    });
   }
 
   async getRefreshToken(userId: string, deviceId: string): Promise<string | null> {
@@ -71,24 +86,35 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async deleteRefreshToken(userId: string, deviceId: string): Promise<void> {
-    await this.del(this.refreshKey(userId, deviceId));
+    const key = this.refreshKey(userId, deviceId);
+    const indexKey = this.refreshIndexKey(userId);
+
+    await this.execute(async () => {
+      const pipeline = this.redis.pipeline();
+      pipeline.del(key);
+      pipeline.srem(indexKey, deviceId);
+      await pipeline.exec();
+    });
   }
 
   async deleteAllRefreshTokens(userId: string): Promise<void> {
-    const pattern = `auth:refresh:${userId}:*`;
-    let cursor = '0';
+    const indexKey = this.refreshIndexKey(userId);
 
-    while (true) {
-      const [nextCursor, keys] = await this.redis.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
+    await this.execute(async () => {
+      const deviceIds = await this.redis.smembers(indexKey);
 
-      if (keys.length > 0) await this.redis.del(...keys);
+      if (deviceIds.length === 0) return;
 
-      if (nextCursor === '0') break;
+      const tokenKeys = deviceIds.map((deviceId) => this.refreshKey(userId, deviceId));
 
-      cursor = nextCursor;
-    }
+      const pipeline = this.redis.pipeline();
+
+      tokenKeys.forEach((key) => pipeline.del(key));
+
+      pipeline.del(indexKey);
+      await pipeline.exec();
+    });
   }
-
   async setVerifyToken(token: string, userId: string): Promise<void> {
     await this.set(`auth:verify:${token}`, userId, AUTH_TTL.VERIFY_EMAIL);
   }

@@ -8,7 +8,6 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { type AuthenticatedUser, CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
 import { ConfigService } from '@nestjs/config';
-import { UAParser } from 'ua-parser-js';
 import { type AuthUser, type RequestWithUser } from './types/auth-request.type';
 import { RegisterDto } from './dto/register.dto';
 import { parseDeviceMeta } from './utils/device-parser.util';
@@ -30,29 +29,11 @@ export class AuthController {
   @Post('check-local')
   @HttpCode(HttpStatus.OK)
   debugLocal(@Req() req: RequestWithUser) {
-    const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
-    const parser = new UAParser(userAgent);
-    console.log({
-      browser: parser.getBrowser(),
-      os: parser.getOS(),
-    });
-    console.log({
-      message: 'LocalAuthGuard passed',
-      userInsideRequest: req.user,
-      meta: {
-        ip: req.ip,
-        ua: req.headers['user-agent'],
-        deviceName: req.headers['x-device-name'],
-      },
-    });
+    const meta = parseDeviceMeta(req);
     return {
       message: 'LocalAuthGuard passed',
       userInsideRequest: req.user,
-      meta: {
-        ip: req.ip,
-        ua: req.headers['user-agent'],
-        deviceName: req.headers['x-device-name'],
-      },
+      meta,
     };
   }
 

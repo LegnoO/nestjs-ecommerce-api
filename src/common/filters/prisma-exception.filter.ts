@@ -7,21 +7,16 @@ import { buildDebugInfo } from '../utils/exception.util';
   Prisma.PrismaClientKnownRequestError,
   Prisma.PrismaClientInitializationError,
   Prisma.PrismaClientUnknownRequestError,
+  Prisma.PrismaClientRustPanicError,
 )
-export class PrismaExceptionFilter implements ExceptionFilter {
+export class PrismaExceptionFilter implements ExceptionFilter<unknown> {
   private readonly logger = new Logger(PrismaExceptionFilter.name);
 
-  catch(
-    exception:
-      | Prisma.PrismaClientKnownRequestError
-      | Prisma.PrismaClientInitializationError
-      | Prisma.PrismaClientUnknownRequestError,
-    host: ArgumentsHost,
-  ) {
+  catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
 
-    this.logger.error(`Prisma error`, exception.message);
+    this.logger.error(`Prisma error`, exception instanceof Error ? exception.message : String(exception));
     const debug = buildDebugInfo(exception);
     const { status, message } = this.getErrorResponse(exception);
     response.status(status).json({
@@ -31,17 +26,29 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     });
   }
 
-  private getErrorResponse(
-    exception:
-      | Prisma.PrismaClientKnownRequestError
-      | Prisma.PrismaClientInitializationError
-      | Prisma.PrismaClientUnknownRequestError,
-  ) {
-    // PrismaClientInitializationError và DriverAdapterError (ENOTFOUND, connection refused...)
+  private isDriverAdapterError(err: unknown): err is Error {
+    return err instanceof Error && err.constructor.name === 'DriverAdapterError';
+  }
+
+  private getErrorResponse(exception: unknown): { status: number; message: string } {
+    if (this.isDriverAdapterError(exception)) {
+      return {
+        status: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'Database connection failed',
+      };
+    }
+
     if (exception instanceof Prisma.PrismaClientInitializationError) {
       return {
         status: HttpStatus.SERVICE_UNAVAILABLE,
         message: 'Database connection failed',
+      };
+    }
+
+    if (exception instanceof Prisma.PrismaClientRustPanicError) {
+      return {
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        message: 'A critical database error occurred',
       };
     }
 

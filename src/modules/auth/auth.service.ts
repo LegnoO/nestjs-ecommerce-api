@@ -215,8 +215,14 @@ export class AuthService {
     if (!userId) throw new BadRequestException('Token không hợp lệ hoặc đã hết hạn');
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
+
     if (!user || user.provider !== AuthProvider.LOCAL) {
       throw new BadRequestException('Tài khoản không hợp lệ');
+    }
+
+    if (user.password) {
+      const isSamePassword = await bcrypt.compare(newPassword, user.password);
+      if (isSamePassword) throw new BadRequestException('Mật khẩu mới không được giống mật khẩu cũ');
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
