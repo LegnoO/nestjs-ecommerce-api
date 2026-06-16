@@ -1,7 +1,6 @@
 import { Controller, Post, Get, Body, UseGuards, Req, Res, Query, HttpCode, HttpStatus } from '@nestjs/common';
 import { type Request, type Response } from 'express';
 import { AuthService } from './auth.service';
-
 import { LocalAuthGuard } from './guards/local-auth.guard';
 import { GoogleAuthGuard } from './guards/google-auth.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -14,8 +13,9 @@ import { parseDeviceMeta } from './utils/device-parser.util';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
-import { THROTTLE_MAIL } from '@/src/common/constants/throttle.constant';
+import { THROTTLE_MAIL, THROTTLE_RESEND_VERIFICATION } from '@/src/common/constants/throttle.constant';
 import { Throttle } from '@nestjs/throttler';
+import { ResendEmailDto } from './dto/resend-email.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -35,6 +35,14 @@ export class AuthController {
       userInsideRequest: req.user,
       meta,
     };
+  }
+
+  @Public()
+  @Throttle(THROTTLE_RESEND_VERIFICATION)
+  @Post('resend-verification')
+  @HttpCode(HttpStatus.CREATED)
+  resendVerification(@Body() dto: ResendEmailDto) {
+    return this.authService.resendVerification(dto);
   }
 
   @Public()

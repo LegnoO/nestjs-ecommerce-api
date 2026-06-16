@@ -65,6 +65,23 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return `auth:refresh-idx:${userId}`;
   }
 
+  async consumeVerifyTokenWithTtl(token: string): Promise<{ userId: string; remainingTtl: number } | null> {
+    const key = `auth:verify:${token}`;
+
+    return this.execute(async () => {
+      const pipeline = this.redis.pipeline();
+      pipeline.ttl(key);
+      pipeline.getdel(key);
+      const results = await pipeline.exec();
+
+      const ttl = results?.[0]?.[1] as number;
+      const userId = results?.[1]?.[1] as string | null;
+
+      if (!userId) return null;
+      return { userId, remainingTtl: Math.max(1, ttl) };
+    });
+  }
+
   async setRefreshToken(userId: string, deviceId: string, token: string, ttlSeconds: number): Promise<void> {
     const key = this.refreshKey(userId, deviceId);
     const indexKey = this.refreshIndexKey(userId);
@@ -115,8 +132,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       await pipeline.exec();
     });
   }
-  async setVerifyToken(token: string, userId: string): Promise<void> {
-    await this.set(`auth:verify:${token}`, userId, AUTH_TTL.VERIFY_EMAIL);
+  async setVerifyToken(token: string, userId: string, ttl?: number): Promise<void> {
+    await this.set(`auth:verify:${token}`, userId, ttl || AUTH_TTL.VERIFY_EMAIL);
   }
 
   async consumeResetToken(token: string): Promise<string | null> {

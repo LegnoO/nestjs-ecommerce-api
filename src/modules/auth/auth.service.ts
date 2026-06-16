@@ -1,11 +1,4 @@
-import {
-  Injectable,
-  ConflictException,
-  ForbiddenException,
-  BadRequestException,
-  InternalServerErrorException,
-  Logger,
-} from '@nestjs/common';
+import { Injectable, ConflictException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { IssuedTokens, TokenService } from '../token/token.service';
@@ -17,6 +10,7 @@ import { AuthProvider, Prisma } from '../../providers/prisma/generated/prisma-cl
 import { RegisterDto } from './dto/register.dto';
 import { DeviceMeta } from './utils/device-parser.util';
 import { type Response } from 'express';
+import { ResendEmailDto } from './dto/resend-email.dto';
 
 interface GoogleProfile {
   googleId: string;
@@ -49,10 +43,10 @@ export class AuthService {
         },
       });
     } catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
         throw new ConflictException('Email already registered');
-      }
-      throw new InternalServerErrorException('Registration failed, please try again');
+
+      throw e;
     }
 
     // Helper: Cleanup user and verification token on failure
@@ -63,26 +57,25 @@ export class AuthService {
       ]);
     };
 
-    // Generate and store email verification token
     const verifyToken = randomBytes(32).toString('hex');
     try {
       await this.redis.setVerifyToken(verifyToken, user.id);
-    } catch {
+    } catch (e) {
       await rollback(user.id);
 
-      throw new InternalServerErrorException('Registration failed, please try again');
+      throw e;
     }
 
     let tokens: IssuedTokens;
     try {
       tokens = await this.tokenService.issueTokens(user.id, meta);
-    } catch {
+    } catch (e) {
       await rollback(user.id, verifyToken);
 
-      throw new InternalServerErrorException('Registration failed, please try again');
+      throw e;
     }
 
-    this.mailService
+    await this.mailService
       .sendVerificationEmail(user.email, user.name, verifyToken)
       .catch((err) => this.logger.error('Failed to send verification email', err));
 
@@ -109,28 +102,48 @@ export class AuthService {
     return { accessToken, deviceId, user: safeUser };
   }
 
+  async resendVerification(dto: ResendEmailDto) {
+    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+
+    if (!user) throw new BadRequestException('Email not found');
+    if (user.isEmailVerified) throw new BadRequestException('Email is already verified');
+
+    const verifyToken = randomBytes(32).toString('hex');
+
+    await this.redis.setVerifyToken(verifyToken, user.id);
+
+    await this.mailService
+      .sendVerificationEmail(user.email, user.name, verifyToken)
+      .catch((err) => this.logger.error('Failed to send verification email', err));
+
+    return { message: 'Verification email resent' };
+  }
+
+  // auth.service.ts
   async verifyEmail(token: string) {
-    const userId = await this.redis.consumeVerifyToken(token);
-    if (!userId) throw new BadRequestException('Invalid or expired verification token');
+    const result = await this.redis.consumeVerifyTokenWithTtl(token);
+    if (!result) throw new BadRequestException('Invalid or expired verification token');
+
+    const { userId, remainingTtl } = result;
 
     try {
       await this.prisma.user.update({
         where: { id: userId },
         data: { isEmailVerified: true },
       });
-    } catch (err: unknown) {
-      await this.redis.setVerifyToken(token, userId);
-
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
-        throw new BadRequestException('User not found');
+    } catch (e: unknown) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError) {
+        if (e.code === 'P2025') throw new BadRequestException('User not found');
+        throw e;
       }
-      throw new InternalServerErrorException('Could not verify email, please try again');
+
+      await this.redis.setVerifyToken(token, userId, remainingTtl);
+      throw e;
     }
 
     return { message: 'Email verified successfully' };
   }
 
-  // ─── Validate local credentials ──────────────────────────────────────────────
   async validateLocalUser(email: string, password: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || !user.password) return null;
